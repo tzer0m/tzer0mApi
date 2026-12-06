@@ -40,7 +40,7 @@ namespace tzer0mApi.Controllers
         /// <summary>
         /// End date
         /// </summary>
-        private static DateTime End => new DateTime(DateTime.Now.Year, DateTime.Now.Month + 1, 1).AddMilliseconds(-1);
+        private static DateTime End => Start.AddMonths(1).AddMilliseconds(-1);
 
         /// <summary>
         /// Default constructor
