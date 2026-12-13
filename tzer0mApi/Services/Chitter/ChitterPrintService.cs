@@ -48,6 +48,11 @@ public class ChitterPrintService(IConfiguration config, IWebHostEnvironment env,
     private readonly float FooterFontSize = config.GetValue<float?>("Chitter:Image:FooterFontSize") ?? 18f;
 
     /// <summary>
+    /// Font size, in points, used for the large recipe number on a HelloFresh meal label.
+    /// </summary>
+    private readonly float LabelNumberFontSize = config.GetValue<float?>("Chitter:Image:LabelNumberFontSize") ?? 84f;
+
+    /// <summary>
     /// Margin, in pixels, applied around all rendered content.
     /// </summary>
     private readonly int MarginPx = config.GetValue<int?>("Chitter:Image:MarginPx") ?? 12;
@@ -284,6 +289,74 @@ public class ChitterPrintService(IConfiguration config, IWebHostEnvironment env,
         }
 
         return await SendPacedAsync(segments);
+    }
+
+    /// <summary>
+    /// Renders and prints a single HelloFresh meal label - a QR code encoding the guid, the recipe number large on the left with the name beside it, then the divider-and-timestamp footer.
+    /// </summary>
+    /// <param name="name">The meal name printed beside the number.</param>
+    /// <param name="number">The recipe number printed large on the left.</param>
+    /// <param name="guid">The guid encoded as the QR code.</param>
+    /// <returns>True if the label was sent successfully, false otherwise.</returns>
+    public async Task<bool> PrintHelloFreshMealLabelAsync(string name, int number, Guid guid)
+    {
+        // Setup fonts and colours for the number, name and footer, matching the body/footer fallback chains used elsewhere.
+        using SKTypeface typeface = LoadTypeface(config["Chitter:Image:FontPath"] ?? "Assets/Fonts/SpaceGrotesk-Medium.ttf");
+        using SKTypeface emojiTypeface = LoadTypeface(EmojiFontRelativePath);
+        using SKTypeface cjkTypeface = LoadTypeface(CjkFontRelativePath);
+        using SKFont numberFont = new(typeface, LabelNumberFontSize);
+        using SKFont nameFont = new(typeface, BodyFontSize);
+        using SKFont nameEmojiFont = new(emojiTypeface, BodyFontSize);
+        using SKFont nameCjkFont = new(cjkTypeface, BodyFontSize);
+        using SKFont footerFont = new(typeface, FooterFontSize);
+        using SKFont footerEmojiFont = new(emojiTypeface, FooterFontSize);
+        using SKFont footerCjkFont = new(cjkTypeface, FooterFontSize);
+        SKFont[] numberFonts = [numberFont];
+        SKFont[] nameFonts = [nameFont, nameEmojiFont, nameCjkFont];
+        SKFont[] footerFonts = [footerFont, footerEmojiFont, footerCjkFont];
+        using SKPaint paint = new() { Color = SKColors.Black, IsAntialias = true };
+        SKSamplingOptions qrSampling = new(SKFilterMode.Nearest, SKMipmapMode.None);
+
+        // Split the space under the QR code into a third for the number on the left and two thirds for the wrapped name on the right.
+        int contentWidth = WidthPx - (MarginPx * 2);
+        int numberColumnWidth = (contentWidth - MarginPx) / 3;
+        int nameColumnWidth = contentWidth - MarginPx - numberColumnWidth;
+        List<(string Text, bool IsBold)> nameLines = WrapBodyText(name, nameFonts, nameFonts, paint, nameColumnWidth);
+        float nameLineHeight = BodyFontSize * 1.3f;
+        int nameBlockHeight = (int)Math.Ceiling(nameLines.Count * nameLineHeight);
+        string numberText = number.ToString();
+        int numberHeight = (int)Math.Ceiling(numberFont.Metrics.CapHeight);
+        int rowHeight = Math.Max(numberHeight, nameBlockHeight);
+        int footerBlockHeight = FooterBlockHeight();
+
+        // Render the label: QR code, the number and name row vertically centred against each other, then the footer.
+        using SKBitmap qrBitmap = BuildQrBitmap(guid.ToString(), contentWidth);
+        int rowTopY = MarginPx + qrBitmap.Height + MarginPx;
+        int totalHeight = rowTopY + rowHeight + MarginPx + footerBlockHeight + MarginPx;
+        using SKBitmap bitmap = new(WidthPx, totalHeight);
+        bitmap.Erase(SKColors.White);
+        using (SKCanvas canvas = new(bitmap))
+        {
+            float qrX = MarginPx + ((contentWidth - qrBitmap.Width) / 2f);
+            canvas.DrawBitmap(qrBitmap, qrX, MarginPx, qrSampling);
+
+            float numberWidth = MeasureMixedText(numberText, numberFonts, paint);
+            float numberX = MarginPx + ((numberColumnWidth - numberWidth) / 2f);
+            float numberBaselineY = rowTopY + ((rowHeight + numberHeight) / 2f);
+            DrawMixedText(canvas, numberText, numberX, numberBaselineY, numberFonts, paint);
+
+            float nameX = MarginPx + numberColumnWidth + MarginPx;
+            float y = rowTopY + ((rowHeight - nameBlockHeight) / 2f) + BodyFontSize;
+            foreach ((string line, bool _) in nameLines)
+            {
+                DrawMixedText(canvas, line, nameX, y, nameFonts, paint);
+                y += nameLineHeight;
+            }
+
+            DrawFooter(canvas, footerFonts, paint, contentWidth, rowTopY + rowHeight + MarginPx);
+        }
+
+        return await SendPacedAsync(BuildImageSegments(bitmap));
     }
 
     /// <summary>

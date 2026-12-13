@@ -208,4 +208,33 @@ public class ChitterController(ChitterPrintService printService, QuoteService qu
         // Return a success response indicating that the labels were sent to the printer.
         return Ok(new { message = "Sent to printer" });
     }
+
+    /// <summary>
+    /// Renders and prints a single HelloFresh meal label - a QR code, with the recipe number large beside the meal name - for tagging an ingredients bag.
+    /// </summary>
+    /// <param name="request">The meal name, recipe number and guid to encode.</param>
+    /// <returns>200 on success, 400 if the request is invalid, or 502 if the printer could not be reached.</returns>
+    [HttpPost("HelloFreshMealLabel", Name = "Print HelloFresh Meal Label")]
+    public async Task<IActionResult> PrintHelloFreshMealLabel([FromBody] HelloFreshMealLabelPrintRequest request)
+    {
+        // Validate that the name is non-empty.
+        if (string.IsNullOrWhiteSpace(request.Name))
+            return BadRequest(new { error = "Request must contain non-empty name text." });
+
+        // Validate that the recipe number is positive.
+        if (request.Number < 1)
+            return BadRequest(new { error = "Request must contain a number of at least 1." });
+
+        // Validate that a guid was given.
+        if (request.Guid == Guid.Empty)
+            return BadRequest(new { error = "Request must contain a guid." });
+
+        // Send the label to the print service and check if it was sent successfully.
+        bool sent = await printService.PrintHelloFreshMealLabelAsync(request.Name, request.Number, request.Guid);
+        if (!sent)
+            return StatusCode(502, new { error = "Failed to reach printer." });
+
+        // Return a success response indicating that the label was sent to the printer.
+        return Ok(new { message = "Sent to printer" });
+    }
 }
